@@ -32,6 +32,7 @@ export class StorageManager {
   private readonly STORE_NAME = 'user_interaction_data'
   // 新增：记录应用私有文件目录
   private filesDir: string | null = null
+  private todoVersion: number = 0
   
   private constructor() {}
   
@@ -189,30 +190,35 @@ export class StorageManager {
 
   // 获取待办事项列表（优先 JSON 文件，兜底 preferences）
   async getTodoList(): Promise<TodoItem[]> {
-    const filePath = this.getTodoFilePath()
+    // 读取期间若有保存，重新读取，避免旧数据覆盖最新状态
+    let version: number
+    let todos: TodoItem[]
+    do {
+      version = this.todoVersion
+      todos = await this.readTodoList()
+    } while (version !== this.todoVersion)
+    return todos
+  }
+
+  private async readTodoList(): Promise<TodoItem[]> {
+    const filePath: string | null = this.getTodoFilePath()
     if (filePath) {
       try {
-        // 检查文件是否存在
-        let exists = false
-        try { exists = fs.accessSync(filePath) } catch (_) { exists = false }
-        if (!exists) {
-          // 不存在则创建空数组文件
-          const file = fs.openSync(filePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE)
-          fs.writeSync(file.fd, JSON.stringify([]))
-          fs.closeSync(file)
-          return []
+        const file: fs.File = await fs.open(filePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE)
+        try {
+          const stat: fs.Stat = await fs.stat(file.fd)
+          if (stat.size === 0) {
+            await fs.write(file.fd, '[]')
+            return []
+          }
+          const arr: ArrayBuffer = new ArrayBuffer(stat.size)
+          const readOptions: ReadOptions = { offset: 0, length: stat.size }
+          const readLen: number = await fs.read(file.fd, arr, readOptions)
+          const text: string = buffer.from(arr, 0, readLen).toString()
+          return JSON.parse(text || '[]') as TodoItem[]
+        } finally {
+          await fs.close(file)
         }
-        // 读取文件内容
-        const file = fs.openSync(filePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE)
-        const stat = fs.statSync(filePath)
-        const bufSize = Math.max(2, stat.size)
-        const arr = new ArrayBuffer(bufSize)
-        const readOptions: ReadOptions = { offset: 0, length: bufSize }
-        const readLen = fs.readSync(file.fd, arr, readOptions)
-        fs.closeSync(file)
-        const buf = buffer.from(arr, 0, readLen)
-        const text = buf.toString()
-        return JSON.parse(text || '[]') as TodoItem[]
       } catch (error) {
         console.error('Failed to read todo list from file:', error)
       }
@@ -233,6 +239,7 @@ export class StorageManager {
   
   // 保存待办事项列表（优先 JSON 文件，兜底 preferences）
   async saveTodoList(todoList: TodoItem[]): Promise<void> {
+    this.todoVersion++
     const filePath = this.getTodoFilePath()
     if (filePath) {
       try {

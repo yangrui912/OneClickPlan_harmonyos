@@ -10,6 +10,7 @@ import { common } from '@kit.AbilityKit'
 struct PlanPage {
   @State currentTab: number = 0 // 计划页面
   @State todoList: TodoItem[] = []
+  @State todosLoaded: boolean = false
   @State newTodoText: string = ''
   @State showAddDialog: boolean = false
   private storageManager: StorageManager = StorageManager.getInstance()
@@ -28,8 +29,10 @@ struct PlanPage {
   }
   
   async onPageHide() {
-    // 页面隐藏时保存待办事项数据
-    await this.saveTodoList()
+    // 加载完成前离开页面时，避免用空列表覆盖已有待办
+    if (this.todosLoaded) {
+      await this.saveTodoList()
+    }
   }
   
   async loadTodoList() {
@@ -38,6 +41,7 @@ struct PlanPage {
       if (savedTodos && savedTodos.length > 0) {
         this.todoList = savedTodos
       }
+      this.todosLoaded = true
     } catch (error) {
       console.error('Failed to load todo list:', error)
     }
@@ -172,6 +176,7 @@ struct PlanPage {
             .border({ width: 1, color: Constants.PRIMARY_COLOR })
             .borderRadius(16)
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .enabled(this.todosLoaded)
             .onClick(() => this.showAddTodoDialog())
         }
         .width('100%')
